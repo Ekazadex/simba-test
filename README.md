@@ -44,7 +44,7 @@ flowchart TB
     end
 
     subgraph L3["3. CLOUD, BACKEND & AI LAYER"]
-        direction LR
+        direction TB
         C1["Firebase Firestore\nsensor_readings & config\nforecast & predictions"]
         C2["Backend Express + TS\nKalibrasi & Batch Ingest\nBMKG Cache + Fallback"]
         C3["Deep Learning & AI\nLSTM model_lstm_banjir\nGemini AI Interpreter"]
@@ -61,11 +61,9 @@ flowchart TB
         P3["Admin PLC & UX\nThreshold & Kalibrasi\nID/EN, Theme, Alarm"]
     end
 
-    S1 ==>|"Data Analog & Pulsa"| E2
-    S2 ==>|"Wake Trigger"| E1
-    E2 ==>|"Batch Wi-Fi / HTTPS"| C2
-    C2 ==>|"Realtime & REST/SSE"| P1
-    C4 ==>|"Stream 9-Node"| P2
+    L1 ==>|"Data Analog & Pulsa"| L2
+    L2 ==>|"Batch Wi-Fi / HTTPS"| L3
+    L3 ==>|"Realtime & REST/SSE"| L4
 
     style L1 fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#065f46
     style S1 fill:#ffffff,stroke:#34d399,stroke-width:1.5px,color:#064e3b
@@ -86,8 +84,6 @@ flowchart TB
     style P1 fill:#ffffff,stroke:#a78bfa,stroke-width:1.5px,color:#4c1d95
     style P2 fill:#ffffff,stroke:#a78bfa,stroke-width:1.5px,color:#4c1d95
     style P3 fill:#ffffff,stroke:#a78bfa,stroke-width:1.5px,color:#4c1d95
-
-    linkStyle 0,1,2,3,4,5,6,7,8,9 stroke:#94a3b8,stroke-width:2px
 ```
 
 ---
@@ -203,7 +199,7 @@ flowchart LR
         JECHO["ECHO"]
     end
 
-    subgraph SOIL["Capacitive Soil V1.2"]
+    subgraph SOIL["Capacitive Soil Moisture V1.2"]
         SVCC["VCC (3.3V)"]
         SGND["GND"]
         SAOUT["AOUT"]
@@ -246,7 +242,7 @@ flowchart LR
     style SAOUT fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#5b21b6
 
     linkStyle 0,1,2,6 stroke:#ef4444,stroke-width:2.5px
-    linkStyle 3,7 stroke:#94a3b8,stroke-width:2px
+    linkStyle 3,7 stroke:#475569,stroke-width:2px
     linkStyle 4 stroke:#2563eb,stroke-width:2px
     linkStyle 5 stroke:#059669,stroke-width:2px
     linkStyle 8 stroke:#7c3aed,stroke-width:2px
@@ -339,7 +335,7 @@ Pipeline pengolahan data di sisi cloud dan engine prediksi:
 ### Langkah Cepat
 ```bash
 # 1. Clone repositori
-git clone [https://github.com/Ekazadex/SIMBA.git](https://github.com/Ekazadex/SIMBA.git)
+git clone https://github.com/Ekazadex/SIMBA.git
 cd SIMBA
 
 # 2. Instal seluruh dependensi
