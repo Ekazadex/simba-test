@@ -493,59 +493,67 @@ export default function CiliwungSimulationPage({
       typeof currentNode?.rainRateMmH === 'number' &&
       Number.isFinite(currentNode.rainRateMmH);
 
-    // Derive normalized weather severity tier: 'cloudy' | 'light' | 'moderate' | 'heavy' | 'storm'
+    // Derive normalized weather severity tier strictly consistent with active scenario & BMKG mm/h classes:
+    // BMKG intensity classes: Light 0.5–5 mm/h | Moderate 5–10 mm/h | Heavy 10–20 mm/h | Very Heavy/Storm >20 mm/h
     let tier: 'cloudy' | 'light' | 'moderate' | 'heavy' | 'storm' = 'cloudy';
     let precipNum = 0;
 
     if (hasReplayRain) {
       const rate = Math.max(0, currentNode!.rainRateMmH!);
       precipNum = Math.round(rate * 10) / 10;
-      if (nodeStatus === 'BANJIR_JAKARTA' || rate >= 22) {
+      if (rate >= 20 || (nodeStatus === 'BANJIR_JAKARTA' && rate >= 10)) {
         tier = 'storm';
-        precipNum = Math.max(precipNum, 24.5);
-      } else if (rate >= 12) {
+        precipNum = Math.max(precipNum, 22.5);
+      } else if (rate >= 10) {
         tier = 'heavy';
-      } else if (nodeStatus === 'SIAGA' || rate >= 4.5) {
+      } else if (rate >= 5 || (nodeStatus === 'SIAGA' && rate >= 2)) {
         tier = 'moderate';
-        precipNum = Math.max(precipNum, 6.2);
-      } else if (rate >= 0.4) {
+        precipNum = Math.max(precipNum, 5.5);
+      } else if (rate >= 0.5) {
         tier = 'light';
       } else {
         tier = 'cloudy';
       }
     } else if (isActiveSim) {
-      const ratioToSiaga = Math.min(1.5, Math.max(0, level / Math.max(1, siaga)));
-      if (nodeStatus === 'BANJIR_JAKARTA' || (activeScenario === 'lebat' && level >= bahaya * 0.92)) {
-        tier = level >= bahaya + 20 || activeScenario === 'lebat' ? 'storm' : 'heavy';
-        const excess = Math.min(1, Math.max(0, (level - siaga) / Math.max(1, bahaya - siaga + 60)));
-        precipNum = Math.round((tier === 'storm' ? 28 + excess * 22 : 18 + excess * 12) * 10) / 10;
-      } else if (nodeStatus === 'SIAGA' || activeScenario === 'lebat') {
-        const isHeavyPush = activeScenario === 'lebat' && ratioToSiaga >= 0.72;
-        tier = isHeavyPush ? 'heavy' : 'moderate';
-        precipNum = Math.round((isHeavyPush ? 16.5 + ratioToSiaga * 7.5 : 8.4 + ratioToSiaga * 5.6) * 10) / 10;
+      const ratioToSiaga = Math.min(1.2, Math.max(0, level / Math.max(1, siaga)));
+      const excessAboveSiaga = Math.min(1, Math.max(0, (level - siaga) / Math.max(1, bahaya - siaga + 40)));
+      const isUpperBasin = graphNodeId === 'UP1' || graphNodeId === 'UP2';
+
+      if (activeScenario === 'lebat') {
+        // Skenario Hujan Lebat: always at least Hujan Lebat (13.5–19.8 mm/h), escalating to Hujan Petir (>24 mm/h) when BANJIR
+        if (nodeStatus === 'BANJIR_JAKARTA' || level >= bahaya) {
+          tier = 'storm';
+          precipNum = Math.round((24.5 + excessAboveSiaga * 17.5) * 10) / 10;
+        } else {
+          tier = 'heavy';
+          const baseHeavy = isUpperBasin ? 15.2 : 13.4;
+          precipNum = Math.round(Math.min(19.8, baseHeavy + ratioToSiaga * 4.8) * 10) / 10;
+        }
       } else if (activeScenario === 'sedang') {
-        tier = ratioToSiaga >= 0.55 ? 'moderate' : 'light';
-        precipNum = Math.round((tier === 'moderate' ? 7.8 + ratioToSiaga * 4.2 : 2.6 + ratioToSiaga * 2.4) * 10) / 10;
+        // Skenario Hujan Sedang: always Hujan Sedang (5.6–9.8 mm/h), intensifying smoothly toward SIAGA
+        tier = 'moderate';
+        const baseMod = isUpperBasin ? 6.8 : 5.8;
+        precipNum = Math.round(Math.min(9.8, baseMod + ratioToSiaga * 3.1) * 10) / 10;
       } else {
-        // Light rain scenario: rain strongest at headwater UP1 and tapering downstream
-        const isUpperBasin = graphNodeId === 'UP1' || graphNodeId === 'UP2';
-        tier = isUpperBasin || ratioToSiaga >= 0.65 ? 'light' : 'cloudy';
-        precipNum = tier === 'light' ? Math.round((1.8 + ratioToSiaga * 2.4) * 10) / 10 : 0.2;
+        // Skenario Hujan Ringan: always Hujan Ringan (1.6–4.8 mm/h), strongest at headwater UP1
+        tier = 'light';
+        const baseLight = isUpperBasin ? 2.6 : 1.6;
+        precipNum = Math.round(Math.min(4.8, baseLight + ratioToSiaga * 1.9) * 10) / 10;
       }
     } else {
-      // Standby preview aligned with currently selected scenario
+      // Standby preview strictly aligned with currently selected scenario
       if (selectedMode === 'rain_replay') {
         tier = 'cloudy';
         precipNum = 0;
       } else if (activeScenario === 'lebat') {
         tier = 'heavy';
-        precipNum = 18.4;
+        precipNum = 15.6;
       } else if (activeScenario === 'sedang') {
         tier = 'moderate';
-        precipNum = 8.6;
+        precipNum = 7.4;
       } else {
-        tier = graphNodeId === 'UP1' ? 'light' : 'cloudy';
-        precipNum = graphNodeId === 'UP1' ? 2.4 : 0;
+        tier = 'light';
+        precipNum = 2.4;
       }
     }
 
@@ -590,40 +598,40 @@ export default function CiliwungSimulationPage({
       cloud_cover_percent = 100;
       weather_icon = iconUrl(`hujan petir-${period}.svg`);
       slotSpecs = [
-        { tempDelta: 0, hu: 96, tp: Math.round(precipNum * 0.72 * 10) / 10, condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 16.4, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
-        { tempDelta: 1, hu: 93, tp: 11.2, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 11.6, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
-        { tempDelta: 1, hu: 89, tp: 3.4, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.5, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
-        { tempDelta: 2, hu: 85, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.2, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 0, hu: 96, tp: Math.max(12.4, Math.round(precipNum * 0.65 * 10) / 10), condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 16.4, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
+        { tempDelta: 1, hu: 92, tp: 8.6, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 11.4, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 1, hu: 88, tp: 3.2, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.4, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 2, hu: 84, tp: 0.3, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.1, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
       ];
     } else if (tier === 'heavy') {
       baseTemp = 24;
       humidity_percent = 95;
       condition = en ? 'Heavy Rain' : 'Hujan Lebat';
-      wind_speed_kph = Math.round((15.4 + Math.min(6, precipNum * 0.15)) * 10) / 10;
+      wind_speed_kph = Math.round((15.2 + Math.min(5.5, precipNum * 0.16)) * 10) / 10;
       wind_direction = en ? 'Southwest ↗' : 'Barat Daya ↗';
       visibility_km = '2.5 km';
       cloud_cover_percent = 100;
       weather_icon = iconUrl(`hujan lebat-${period}.svg`);
       slotSpecs = [
-        { tempDelta: 0, hu: 94, tp: Math.round(precipNum * 0.78 * 10) / 10, condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 14.2, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
-        { tempDelta: 1, hu: 91, tp: 9.8, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.5, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
-        { tempDelta: 1, hu: 88, tp: 3.1, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.9, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 0, hu: 94, tp: Math.max(10.8, Math.round(precipNum * 0.82 * 10) / 10), condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 14.2, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
+        { tempDelta: 1, hu: 91, tp: 7.8, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.4, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 1, hu: 87, tp: 2.9, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.8, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
         { tempDelta: 2, hu: 83, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.8, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
       ];
     } else if (tier === 'moderate') {
       baseTemp = 25;
       humidity_percent = 91;
       condition = en ? 'Moderate Rain' : 'Hujan Sedang';
-      wind_speed_kph = Math.round((10.6 + Math.min(4.2, precipNum * 0.18)) * 10) / 10;
+      wind_speed_kph = Math.round((10.2 + Math.min(3.8, precipNum * 0.22)) * 10) / 10;
       wind_direction = en ? 'West →' : 'Barat →';
       visibility_km = '4.5 km';
       cloud_cover_percent = 94;
       weather_icon = iconUrl('hujan sedang-pm.svg');
       slotSpecs = [
-        { tempDelta: 0, hu: 91, tp: Math.round(precipNum * 0.8 * 10) / 10, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.1, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
-        { tempDelta: 0, hu: 87, tp: 3.5, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.0, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan ringan-${p}.svg` },
-        { tempDelta: 1, hu: 84, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.2, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
-        { tempDelta: 2, hu: 80, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `cerah berawan-${p}.svg` },
+        { tempDelta: 0, hu: 90, tp: Math.max(5.4, Math.round(precipNum * 0.82 * 10) / 10), condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 9.8, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 0, hu: 86, tp: 3.1, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.9, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 1, hu: 83, tp: 0.3, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.1, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 2, hu: 79, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `cerah berawan-${p}.svg` },
       ];
     } else if (tier === 'light') {
       baseTemp = isNight ? 25 : 27;
@@ -635,9 +643,9 @@ export default function CiliwungSimulationPage({
       cloud_cover_percent = 86;
       weather_icon = iconUrl(`hujan ringan-${period}.svg`);
       slotSpecs = [
-        { tempDelta: 0, hu: 86, tp: Math.max(1.4, Math.round(precipNum * 0.75 * 10) / 10), condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.8, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `hujan ringan-${p}.svg` },
-        { tempDelta: -1, hu: 83, tp: 0.5, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `berawan-${p}.svg` },
-        { tempDelta: 0, hu: 80, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.4, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 0, hu: 85, tp: Math.max(1.2, Math.round(precipNum * 0.78 * 10) / 10), condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.6, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: -1, hu: 82, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.0, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 0, hu: 79, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.4, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `berawan-${p}.svg` },
         { tempDelta: 1, hu: 77, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.0, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `cerah berawan-${p}.svg` },
       ];
     }
@@ -1108,7 +1116,8 @@ export default function CiliwungSimulationPage({
         >
           <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <MapIcon className="w-4 h-4 shrink-0" />
-            <span className="truncate">{en ? 'Map (3D / 2D)' : 'Peta (3D / 2D)'}</span>
+            <span className="sm:hidden truncate">{en ? 'Map' : 'Peta'}</span>
+            <span className="hidden sm:inline truncate">{en ? 'Map (3D / 2D)' : 'Peta (3D / 2D)'}</span>
           </span>
           <span
             className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md uppercase shrink-0 ${
@@ -1135,7 +1144,8 @@ export default function CiliwungSimulationPage({
         >
           <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <LineChartIcon className="w-4 h-4 shrink-0" />
-            <span className="truncate">{en ? 'Charts & LSTM' : 'Grafik & LSTM'}</span>
+            <span className="sm:hidden truncate">{en ? 'Charts' : 'Grafik'}</span>
+            <span className="hidden sm:inline truncate">{en ? 'Charts & LSTM' : 'Grafik & LSTM'}</span>
           </span>
           <span
             className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
@@ -1166,7 +1176,8 @@ export default function CiliwungSimulationPage({
         >
           <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <CloudSun className="w-4 h-4 shrink-0" />
-            <span className="truncate">{en ? 'Sim Weather' : 'Cuaca Simulasi'}</span>
+            <span className="sm:hidden truncate">{en ? 'Weather' : 'Cuaca'}</span>
+            <span className="hidden sm:inline truncate">{en ? 'Sim Weather' : 'Cuaca Simulasi'}</span>
           </span>
           <span
             className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
