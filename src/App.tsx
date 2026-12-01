@@ -698,7 +698,7 @@ export default function App() {
                 }`}
               >
                 <Compass className="w-3.5 h-3.5" />
-                {language === 'en' ? '3D Simulation' : 'Simulasi 3D'}
+                {language === 'en' ? 'Simulation' : 'Simulasi'}
               </button>
 
               <button
@@ -833,7 +833,7 @@ export default function App() {
               >
                 <span className="flex items-center gap-2.5">
                   <Compass className="w-4 h-4" />
-                  {language === 'en' ? '3D Simulation' : 'Simulasi 3D'}
+                  {language === 'en' ? 'Simulation' : 'Simulasi'}
                 </span>
                 <ChevronRight className="w-3.5 h-3.5 opacity-60" />
               </button>
