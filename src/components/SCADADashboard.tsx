@@ -757,7 +757,7 @@ export default function SCADADashboard({
       weather_icon = iconUrl(isStorm ? `hujan petir-${period}.svg` : `hujan lebat-${period}.svg`);
       slotSpecs = [
         { tempDelta: 0, hu: 96, tp: Math.round(precipNum * 0.75 * 10) / 10, condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 15.8, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
-        { tempDelta: 1, hu: 93, tp: 11.4, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 11.2, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan sedang-${p}.svg` },
+        { tempDelta: 1, hu: 93, tp: 11.4, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 11.2, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
         { tempDelta: 1, hu: 89, tp: 3.6, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.4, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
         { tempDelta: 2, hu: 85, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.1, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
       ];
@@ -771,9 +771,9 @@ export default function SCADADashboard({
       wind_direction = en ? 'West →' : 'Barat →';
       visibility_km = '4.5 km';
       cloud_cover_percent = 95;
-      weather_icon = iconUrl(`hujan sedang-${period}.svg`);
+      weather_icon = iconUrl('hujan sedang-pm.svg');
       slotSpecs = [
-        { tempDelta: 0, hu: 92, tp: Math.round(precipNum * 0.8 * 10) / 10, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.4, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan sedang-${p}.svg` },
+        { tempDelta: 0, hu: 92, tp: Math.round(precipNum * 0.8 * 10) / 10, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.4, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
         { tempDelta: 0, hu: 88, tp: 3.8, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.2, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan ringan-${p}.svg` },
         { tempDelta: 1, hu: 84, tp: 0.5, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.4, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
         { tempDelta: 2, hu: 80, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `cerah berawan-${p}.svg` },

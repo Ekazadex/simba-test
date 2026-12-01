@@ -21,6 +21,15 @@ import {
   ChevronUp,
   Clock,
   Activity,
+  CloudSun,
+  CloudRain,
+  CloudLightning,
+  Cloud,
+  Sun,
+  Droplet,
+  Wind,
+  Compass,
+  Eye,
 } from 'lucide-react';
 import { Map2D } from './CiliwungHardwareLiveView';
 import CiliwungOfficial3DView from './CiliwungOfficial3DView';
@@ -30,7 +39,7 @@ import { getApiBaseUrl } from '../utils/apiBase';
 
 type ScenarioId = 'ringan' | 'sedang' | 'lebat';
 type SpeedMultiplier = 1 | 10 | 25 | 50 | 150;
-type SimulationTab = 'map' | 'graph';
+type SimulationTab = 'map' | 'graph' | 'weather';
 type MapLayer = 'map3d' | 'map2d';
 type SimulationMode = 'legacy' | 'rain_replay';
 type Episode = { episodeId: string; label?: string; name?: string };
@@ -84,6 +93,58 @@ const NODE_THRESHOLDS_CM: Record<string, { siaga: number; bahaya: number | null 
   N4: { siaga: 180, bahaya: 280 },
   N5: { siaga: 180, bahaya: 280 },
 };
+
+const NODE_WEATHER_META: Record<string, { location: string; tempOffsetC: number; roleId: string; roleEn: string }> = {
+  UP1: { location: 'Puncak, Cisarua, Kab. Bogor', tempOffsetC: -4, roleId: 'Hulu DAS', roleEn: 'Headwater' },
+  UP2: { location: 'Katulampa, Bogor Timur, Kota Bogor', tempOffsetC: -2, roleId: 'Bendung Hulu', roleEn: 'Upper Weir' },
+  UP3: { location: 'Sukaraja, Kab. Bogor', tempOffsetC: -1, roleId: 'Koridor Tengah Atas', roleEn: 'Upper-Mid Corridor' },
+  UP4: { location: 'Cibinong, Kab. Bogor', tempOffsetC: 0, roleId: 'Koridor Tengah', roleEn: 'Mid Corridor' },
+  N1: { location: 'Pos Depok, Pancoran Mas, Kota Depok', tempOffsetC: 0, roleId: 'Pos Pantau Utama', roleEn: 'Primary Gauge' },
+  N2: { location: 'Lenteng Agung, Jakarta Selatan', tempOffsetC: 1, roleId: 'Hilir Tahap 1', roleEn: 'Downstream Stage 1' },
+  N3: { location: 'Tanjung Barat, Jakarta Selatan', tempOffsetC: 1, roleId: 'Hilir Tahap 2', roleEn: 'Downstream Stage 2' },
+  N4: { location: 'Kampung Melayu, Jakarta Timur', tempOffsetC: 1, roleId: 'Hilir Tahap 3', roleEn: 'Downstream Stage 3' },
+  N5: { location: 'Pintu Air Manggarai, Jakarta Pusat', tempOffsetC: 1, roleId: 'Pintu Air Hilir', roleEn: 'Downstream Sluice' },
+};
+
+function SimBmkgWeatherIcon({
+  src,
+  condition,
+  className,
+}: {
+  src?: string;
+  condition?: string;
+  className: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const canRenderImg = Boolean(src) && failedSrc !== src;
+
+  if (canRenderImg && src) {
+    return (
+      <img
+        src={src}
+        alt={condition || 'Weather'}
+        className={`${className} object-contain`}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedSrc(src)}
+      />
+    );
+  }
+
+  const label = (condition || '').toLowerCase();
+  if (label.includes('petir') || label.includes('thunder') || label.includes('storm')) {
+    return <CloudLightning className={`${className} text-amber-400`} aria-label={condition} />;
+  }
+  if (label.includes('hujan') || label.includes('rain') || label.includes('shower')) {
+    return <CloudRain className={`${className} text-sky-400`} aria-label={condition} />;
+  }
+  if (label.includes('cerah berawan') || label.includes('partly')) {
+    return <CloudSun className={`${className} text-amber-300`} aria-label={condition} />;
+  }
+  if (label.includes('cerah') || label.includes('clear') || label.includes('sunny')) {
+    return <Sun className={`${className} text-amber-400`} aria-label={condition} />;
+  }
+  return <Cloud className={`${className} text-slate-300`} aria-label={condition} />;
+}
 
 const SIMULATION_UPSTREAM = [
   { id: 'UP1', label: 'UP1 · Puncak', lat: -6.691768, lng: 106.9635388 },
@@ -383,7 +444,261 @@ export default function CiliwungSimulationPage({
 
   const themeBorder = isDark ? 'border-white/5' : 'border-slate-200';
   const themeTextMuted = isDark ? 'text-zinc-500' : 'text-slate-400';
+  const themeTextSub = isDark ? 'text-slate-400' : 'text-slate-500';
   const themeGridColor = isDark ? '#18181B' : '#e2e8f0';
+
+  const upstreamHeadwaterNode = availableNodes.find((node) => node.id === 'UP1');
+
+  // Simulation-linked weather forecast reacting dynamically to scenario/replay rainfall, selected station & flood status
+  const simulatedWeather = useMemo(() => {
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const baseUtcMs =
+      state?.timestampUtc && !Number.isNaN(Date.parse(state.timestampUtc))
+        ? Date.parse(state.timestampUtc)
+        : Date.now() + (state?.simTimeSeconds ?? 0) * 1000;
+    const wibMs = baseUtcMs + 7 * 60 * 60 * 1000;
+    const wibDate = new Date(wibMs);
+    const wibHour = wibDate.getUTCHours();
+    const wibMin = wibDate.getUTCMinutes();
+    const isNight = wibHour < 6 || wibHour >= 18;
+    const period: 'am' | 'pm' = isNight ? 'pm' : 'am';
+
+    const monthsId = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const formatDateShort = (d: Date) =>
+      `${pad2(d.getUTCDate())} ${(en ? monthsEn : monthsId)[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+    const validHourWib = `${pad2(wibHour)}.00 WIB`;
+    const validAt = `${formatDateShort(wibDate)}, ${validHourWib}`;
+    const lastUpdated = `${pad2(wibHour)}.${pad2(wibMin)} WIB`;
+
+    const meta = NODE_WEATHER_META[graphNodeId] ?? {
+      location: currentNode?.name || 'Koridor DAS Ciliwung',
+      tempOffsetC: 0,
+      roleId: 'Pos Pantau',
+      roleEn: 'Monitoring Station',
+    };
+
+    const isActiveSim = Boolean(state?.runId && state.status !== 'idle');
+    const activeScenario: ScenarioId =
+      state?.scenario === 'ringan' || state?.scenario === 'sedang' || state?.scenario === 'lebat'
+        ? state.scenario
+        : selectedScenario;
+
+    const siaga = nodeThreshold.siaga;
+    const bahaya = nodeThreshold.bahaya ?? siaga + 100;
+    const level = currentLevel ?? (currentNode?.tmaCm ?? 60);
+    const nodeStatus = isActiveSim ? (currentNode?.status ?? 'AMAN') : 'AMAN';
+    const hasReplayRain =
+      isActiveSim &&
+      typeof currentNode?.rainRateMmH === 'number' &&
+      Number.isFinite(currentNode.rainRateMmH);
+
+    // Derive normalized weather severity tier: 'cloudy' | 'light' | 'moderate' | 'heavy' | 'storm'
+    let tier: 'cloudy' | 'light' | 'moderate' | 'heavy' | 'storm' = 'cloudy';
+    let precipNum = 0;
+
+    if (hasReplayRain) {
+      const rate = Math.max(0, currentNode!.rainRateMmH!);
+      precipNum = Math.round(rate * 10) / 10;
+      if (nodeStatus === 'BANJIR_JAKARTA' || rate >= 22) {
+        tier = 'storm';
+        precipNum = Math.max(precipNum, 24.5);
+      } else if (rate >= 12) {
+        tier = 'heavy';
+      } else if (nodeStatus === 'SIAGA' || rate >= 4.5) {
+        tier = 'moderate';
+        precipNum = Math.max(precipNum, 6.2);
+      } else if (rate >= 0.4) {
+        tier = 'light';
+      } else {
+        tier = 'cloudy';
+      }
+    } else if (isActiveSim) {
+      const ratioToSiaga = Math.min(1.5, Math.max(0, level / Math.max(1, siaga)));
+      if (nodeStatus === 'BANJIR_JAKARTA' || (activeScenario === 'lebat' && level >= bahaya * 0.92)) {
+        tier = level >= bahaya + 20 || activeScenario === 'lebat' ? 'storm' : 'heavy';
+        const excess = Math.min(1, Math.max(0, (level - siaga) / Math.max(1, bahaya - siaga + 60)));
+        precipNum = Math.round((tier === 'storm' ? 28 + excess * 22 : 18 + excess * 12) * 10) / 10;
+      } else if (nodeStatus === 'SIAGA' || activeScenario === 'lebat') {
+        const isHeavyPush = activeScenario === 'lebat' && ratioToSiaga >= 0.72;
+        tier = isHeavyPush ? 'heavy' : 'moderate';
+        precipNum = Math.round((isHeavyPush ? 16.5 + ratioToSiaga * 7.5 : 8.4 + ratioToSiaga * 5.6) * 10) / 10;
+      } else if (activeScenario === 'sedang') {
+        tier = ratioToSiaga >= 0.55 ? 'moderate' : 'light';
+        precipNum = Math.round((tier === 'moderate' ? 7.8 + ratioToSiaga * 4.2 : 2.6 + ratioToSiaga * 2.4) * 10) / 10;
+      } else {
+        // Light rain scenario: rain strongest at headwater UP1 and tapering downstream
+        const isUpperBasin = graphNodeId === 'UP1' || graphNodeId === 'UP2';
+        tier = isUpperBasin || ratioToSiaga >= 0.65 ? 'light' : 'cloudy';
+        precipNum = tier === 'light' ? Math.round((1.8 + ratioToSiaga * 2.4) * 10) / 10 : 0.2;
+      }
+    } else {
+      // Standby preview aligned with currently selected scenario
+      if (selectedMode === 'rain_replay') {
+        tier = 'cloudy';
+        precipNum = 0;
+      } else if (activeScenario === 'lebat') {
+        tier = 'heavy';
+        precipNum = 18.4;
+      } else if (activeScenario === 'sedang') {
+        tier = 'moderate';
+        precipNum = 8.6;
+      } else {
+        tier = graphNodeId === 'UP1' ? 'light' : 'cloudy';
+        precipNum = graphNodeId === 'UP1' ? 2.4 : 0;
+      }
+    }
+
+    const iconBase = 'https://api-apps.bmkg.go.id/storage/icon/cuaca';
+    const iconUrl = (file: string) => `${iconBase}/${encodeURIComponent(file)}`;
+
+    type SimSlotSpec = {
+      tempDelta: number;
+      hu: number;
+      tp: number;
+      condId: string;
+      condEn: string;
+      ws: number;
+      wdId: string;
+      wdEn: string;
+      iconFile: (p: 'am' | 'pm') => string;
+    };
+
+    let baseTemp = isNight ? 26 : 29;
+    let humidity_percent = 77;
+    let condition = en ? 'Mostly Cloudy' : 'Berawan';
+    let wind_speed_kph = 4.6;
+    let wind_direction = en ? 'East ←' : 'Timur ←';
+    let visibility_km = '> 10 km';
+    let cloud_cover_percent = 70;
+    let weather_icon = iconUrl(`berawan-${period}.svg`);
+
+    let slotSpecs: SimSlotSpec[] = [
+      { tempDelta: 0, hu: 78, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.5, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `berawan-${p}.svg` },
+      { tempDelta: -1, hu: 80, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 3.9, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `cerah berawan-${p}.svg` },
+      { tempDelta: -1, hu: 82, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 3.4, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `cerah berawan-${p}.svg` },
+      { tempDelta: 1, hu: 75, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.8, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `berawan-${p}.svg` },
+    ];
+
+    if (tier === 'storm') {
+      baseTemp = 23;
+      humidity_percent = 97;
+      condition = en ? 'Thunderstorm' : 'Hujan Petir';
+      wind_speed_kph = Math.round((19.2 + Math.min(8, precipNum * 0.14)) * 10) / 10;
+      wind_direction = en ? 'Southwest ↗' : 'Barat Daya ↗';
+      visibility_km = '1.5 km';
+      cloud_cover_percent = 100;
+      weather_icon = iconUrl(`hujan petir-${period}.svg`);
+      slotSpecs = [
+        { tempDelta: 0, hu: 96, tp: Math.round(precipNum * 0.72 * 10) / 10, condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 16.4, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
+        { tempDelta: 1, hu: 93, tp: 11.2, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 11.6, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 1, hu: 89, tp: 3.4, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.5, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 2, hu: 85, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.2, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
+      ];
+    } else if (tier === 'heavy') {
+      baseTemp = 24;
+      humidity_percent = 95;
+      condition = en ? 'Heavy Rain' : 'Hujan Lebat';
+      wind_speed_kph = Math.round((15.4 + Math.min(6, precipNum * 0.15)) * 10) / 10;
+      wind_direction = en ? 'Southwest ↗' : 'Barat Daya ↗';
+      visibility_km = '2.5 km';
+      cloud_cover_percent = 100;
+      weather_icon = iconUrl(`hujan lebat-${period}.svg`);
+      slotSpecs = [
+        { tempDelta: 0, hu: 94, tp: Math.round(precipNum * 0.78 * 10) / 10, condId: 'Hujan Lebat', condEn: 'Heavy Rain', ws: 14.2, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan lebat-${p}.svg` },
+        { tempDelta: 1, hu: 91, tp: 9.8, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.5, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 1, hu: 88, tp: 3.1, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.9, wdId: 'Barat →', wdEn: 'West →', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 2, hu: 83, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.8, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
+      ];
+    } else if (tier === 'moderate') {
+      baseTemp = 25;
+      humidity_percent = 91;
+      condition = en ? 'Moderate Rain' : 'Hujan Sedang';
+      wind_speed_kph = Math.round((10.6 + Math.min(4.2, precipNum * 0.18)) * 10) / 10;
+      wind_direction = en ? 'West →' : 'Barat →';
+      visibility_km = '4.5 km';
+      cloud_cover_percent = 94;
+      weather_icon = iconUrl('hujan sedang-pm.svg');
+      slotSpecs = [
+        { tempDelta: 0, hu: 91, tp: Math.round(precipNum * 0.8 * 10) / 10, condId: 'Hujan Sedang', condEn: 'Moderate Rain', ws: 10.1, wdId: 'Barat →', wdEn: 'West →', iconFile: () => 'hujan sedang-pm.svg' },
+        { tempDelta: 0, hu: 87, tp: 3.5, condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 7.0, wdId: 'Barat Daya ↗', wdEn: 'Southwest ↗', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: 1, hu: 84, tp: 0.4, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.2, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 2, hu: 80, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `cerah berawan-${p}.svg` },
+      ];
+    } else if (tier === 'light') {
+      baseTemp = isNight ? 25 : 27;
+      humidity_percent = 85;
+      condition = en ? 'Light Rain' : 'Hujan Ringan';
+      wind_speed_kph = 7.2;
+      wind_direction = en ? 'South ↑' : 'Selatan ↑';
+      visibility_km = '7.5 km';
+      cloud_cover_percent = 86;
+      weather_icon = iconUrl(`hujan ringan-${period}.svg`);
+      slotSpecs = [
+        { tempDelta: 0, hu: 86, tp: Math.max(1.4, Math.round(precipNum * 0.75 * 10) / 10), condId: 'Hujan Ringan', condEn: 'Light Rain', ws: 6.8, wdId: 'Selatan ↑', wdEn: 'South ↑', iconFile: (p) => `hujan ringan-${p}.svg` },
+        { tempDelta: -1, hu: 83, tp: 0.5, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 5.1, wdId: 'Tenggara ↖', wdEn: 'Southeast ↖', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 0, hu: 80, tp: 0, condId: 'Berawan', condEn: 'Mostly Cloudy', ws: 4.4, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `berawan-${p}.svg` },
+        { tempDelta: 1, hu: 77, tp: 0, condId: 'Cerah Berawan', condEn: 'Partly Cloudy', ws: 4.0, wdId: 'Timur ←', wdEn: 'East ←', iconFile: (p) => `cerah berawan-${p}.svg` },
+      ];
+    }
+
+    const temperature_c = Math.max(17, baseTemp + meta.tempOffsetC);
+    const forecast_slots = slotSpecs.map((spec, idx) => {
+      const slotDate = new Date(wibMs + (idx + 1) * 3 * 60 * 60 * 1000);
+      const hr = slotDate.getUTCHours();
+      const slotPeriod: 'am' | 'pm' = hr < 6 || hr >= 18 ? 'pm' : 'am';
+      return {
+        time_wib: `${pad2(hr)}.00`,
+        date_label: formatDateShort(slotDate),
+        temperature_c: Math.max(16, temperature_c + spec.tempDelta),
+        humidity_percent: spec.hu,
+        precipitation_mm: spec.tp,
+        condition: en ? spec.condEn : spec.condId,
+        wind_speed_kph: spec.ws,
+        wind_direction: en ? spec.wdEn : spec.wdId,
+        weather_icon: iconUrl(spec.iconFile(slotPeriod)),
+      };
+    });
+
+    return {
+      isActiveSim,
+      hasReplayRain,
+      tier,
+      nodeId: graphNodeId,
+      nodeName: currentNode?.name || graphNodeId,
+      roleLabel: en ? meta.roleEn : meta.roleId,
+      location_name: meta.location,
+      temperature_c,
+      humidity_percent,
+      precipNum,
+      precipitation_mm: `${precipNum.toLocaleString(en ? 'en-US' : 'id-ID')} ${en ? 'mm/h' : 'mm/j'}`,
+      condition,
+      wind_speed_kph,
+      wind_direction,
+      visibility_km,
+      cloud_cover_percent,
+      weather_icon,
+      valid_at: validAt,
+      valid_hour_wib: validHourWib,
+      last_updated: lastUpdated,
+      nodeStatus,
+      forecast_slots,
+    };
+  }, [
+    state?.runId,
+    state?.status,
+    state?.scenario,
+    state?.simTimeSeconds,
+    state?.timestampUtc,
+    selectedMode,
+    selectedScenario,
+    graphNodeId,
+    currentNode,
+    currentLevel,
+    nodeThreshold.siaga,
+    nodeThreshold.bahaya,
+    en,
+  ]);
 
   async function request(path: string, body?: Record<string, unknown>) {
     setBusy(true);
@@ -768,12 +1083,12 @@ export default function CiliwungSimulationPage({
         )}
       </section>
 
-      {/* 2 CLEAN TOP-LEVEL SIMULATION TABS (VISUALISASI PETA 3D/2D & GRAFIK PREDIKSI LSTM) */}
+      {/* 3 CLEAN TOP-LEVEL SIMULATION TABS (VISUALISASI PETA 3D/2D, GRAFIK PREDIKSI LSTM & CUACA SIMULASI) */}
       <div
         id="simulation-subtabs"
         role="tablist"
         aria-label={en ? 'Simulation tabs' : 'Tab tampilan simulasi'}
-        className={`grid grid-cols-2 gap-1.5 sm:gap-2 p-1.5 rounded-2xl border ${
+        className={`grid grid-cols-3 gap-1.5 sm:gap-2 p-1.5 rounded-2xl border ${
           isDark ? 'bg-[#0D0D0F] border-white/10' : 'bg-white border-slate-200 shadow-sm'
         }`}
       >
@@ -783,7 +1098,7 @@ export default function CiliwungSimulationPage({
           role="tab"
           aria-selected={simTab === 'map'}
           onClick={() => setSimTab('map')}
-          className={`flex items-center justify-center sm:justify-between gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-between gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
             simTab === 'map'
               ? 'bg-[#3B82F6] text-black shadow-sm'
               : isDark
@@ -791,12 +1106,12 @@ export default function CiliwungSimulationPage({
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
           }`}
         >
-          <span className="flex items-center gap-2 min-w-0">
+          <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <MapIcon className="w-4 h-4 shrink-0" />
-            <span className="truncate">{en ? 'Map Visualization (3D / 2D)' : 'Visualisasi Peta (3D / 2D)'}</span>
+            <span className="truncate">{en ? 'Map (3D / 2D)' : 'Peta (3D / 2D)'}</span>
           </span>
           <span
-            className={`hidden md:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md uppercase shrink-0 ${
+            className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md uppercase shrink-0 ${
               simTab === 'map' ? 'bg-black/15 text-black' : isDark ? 'bg-white/[0.05] text-sky-400' : 'bg-slate-100 text-sky-700'
             }`}
           >
@@ -810,7 +1125,7 @@ export default function CiliwungSimulationPage({
           role="tab"
           aria-selected={simTab === 'graph'}
           onClick={() => setSimTab('graph')}
-          className={`flex items-center justify-center sm:justify-between gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-between gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
             simTab === 'graph'
               ? 'bg-[#3B82F6] text-black shadow-sm'
               : isDark
@@ -818,12 +1133,12 @@ export default function CiliwungSimulationPage({
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
           }`}
         >
-          <span className="flex items-center gap-2 min-w-0">
+          <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <LineChartIcon className="w-4 h-4 shrink-0" />
-            <span className="truncate">{en ? 'Charts & LSTM Forecast' : 'Grafik & Prediksi LSTM'}</span>
+            <span className="truncate">{en ? 'Charts & LSTM' : 'Grafik & LSTM'}</span>
           </span>
           <span
-            className={`hidden md:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
+            className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
               simTab === 'graph' ? 'bg-black/15 text-black' : isDark ? 'bg-white/[0.05] text-violet-400' : 'bg-slate-100 text-violet-700'
             }`}
           >
@@ -832,6 +1147,33 @@ export default function CiliwungSimulationPage({
               : currentNode
                 ? `${currentNode.id} · ${Number.isFinite(currentNode.tmaCm) ? currentNode.tmaCm.toFixed(1) : '—'} cm`
                 : graphNodeId}
+          </span>
+        </button>
+
+        <button
+          id="btn-sim-tab-weather"
+          type="button"
+          role="tab"
+          aria-selected={simTab === 'weather'}
+          onClick={() => setSimTab('weather')}
+          className={`flex items-center justify-center sm:justify-between gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+            simTab === 'weather'
+              ? 'bg-amber-400 text-black shadow-sm'
+              : isDark
+                ? 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <CloudSun className="w-4 h-4 shrink-0" />
+            <span className="truncate">{en ? 'Sim Weather' : 'Cuaca Simulasi'}</span>
+          </span>
+          <span
+            className={`hidden xl:inline-flex font-mono text-[10px] font-bold px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
+              simTab === 'weather' ? 'bg-black/15 text-black' : isDark ? 'bg-white/[0.05] text-amber-400' : 'bg-slate-100 text-amber-700'
+            }`}
+          >
+            {`${simulatedWeather.nodeId} · ${simulatedWeather.temperature_c}°C`}
           </span>
         </button>
       </div>
@@ -1236,6 +1578,338 @@ export default function CiliwungSimulationPage({
               </div>
             </section>
           )}
+
+          {/* TAB 3: SIMULATION-LINKED WEATHER FORECAST (MIRRORING DASHBOARD SENSOR-SYNCED WEATHER) */}
+          {simTab === 'weather' && (
+            <section
+              id="simulation-weather-panel"
+              className="flex flex-1 flex-col gap-4"
+            >
+              <div
+                className={`w-full min-w-0 rounded-2xl border p-4 sm:p-5 lg:p-6 relative overflow-hidden transition-colors ${
+                  isDark
+                    ? 'bg-[#0D0D0F] border-amber-500/30'
+                    : 'bg-white border-amber-400/50 shadow-sm'
+                }`}
+              >
+                {/* Header */}
+                <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 mb-5 border-b ${themeBorder}`}>
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className={`text-[10px] font-bold uppercase tracking-[0.2em] ${themeTextMuted} font-mono`}>
+                        {en ? 'Weather Simulation · Simulation-Linked' : 'Simulasi Cuaca · Sinkron Simulasi'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider font-mono text-amber-400">
+                        <span>
+                          · {simulatedWeather.nodeId}{' '}
+                          {currentLevel !== null ? `${currentLevel.toFixed(1)} cm` : `${(currentNode?.tmaCm ?? 60).toFixed(1)} cm`}
+                        </span>
+                        <span
+                          title={
+                            en
+                              ? 'Simulated weather synced live to the active Ciliwung 9-node simulation scenario and station water level'
+                              : 'Prakiraan cuaca simulasi yang mengikuti skenario hujan dan elevasi air stasiun DAS Ciliwung secara langsung'
+                          }
+                        >
+                          <Info className="w-3 h-3 cursor-help text-amber-400" />
+                        </span>
+                      </span>
+                    </div>
+
+                    <span className="font-mono text-[10px] tracking-wide leading-snug text-amber-400/90">
+                      {simulatedWeather.isActiveSim
+                        ? en
+                          ? `Synced to ${isReplay ? '24h Synthetic Replay' : selectedProfile.labelEn} (${statusLabel(simulatedWeather.nodeStatus, true)}) · Sim ${formatTime(state?.simTimeSeconds ?? 0)}`
+                          : `Mengikuti ${isReplay ? 'Replay Sintetis 24J' : selectedProfile.labelId} (${statusLabel(simulatedWeather.nodeStatus, false)}) · Waktu Sim ${formatTime(state?.simTimeSeconds ?? 0)}`
+                        : en
+                          ? `Standby preview for ${selectedMode === 'rain_replay' ? '24h Replay' : selectedProfile.labelEn} · Start simulation for live progression`
+                          : `Pratinjau standby untuk ${selectedMode === 'rain_replay' ? 'Replay 24J' : selectedProfile.labelId} · Mulai simulasi untuk pembaruan langsung`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase ${
+                        simulatedWeather.isActiveSim
+                          ? simulatedWeather.nodeStatus === 'BANJIR_JAKARTA'
+                            ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                            : simulatedWeather.nodeStatus === 'SIAGA'
+                              ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                          : isDark
+                            ? 'bg-white/[0.04] border-white/10 text-slate-300'
+                            : 'bg-slate-100 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          simulatedWeather.isActiveSim
+                            ? simulatedWeather.nodeStatus === 'BANJIR_JAKARTA'
+                              ? 'bg-rose-400 animate-ping'
+                              : simulatedWeather.nodeStatus === 'SIAGA'
+                                ? 'bg-amber-400 animate-pulse'
+                                : 'bg-emerald-400'
+                            : 'bg-slate-400'
+                        }`}
+                      />
+                      {simulatedWeather.isActiveSim
+                        ? statusLabel(simulatedWeather.nodeStatus, en)
+                        : en
+                          ? 'Standby'
+                          : 'Standby'}
+                    </span>
+
+                    {!isRunning && (
+                      <button
+                        type="button"
+                        onClick={handleStart}
+                        disabled={busy || (selectedMode === 'rain_replay' && !selectedEpisodeId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#3B82F6] hover:bg-blue-400 text-black text-[10px] font-mono font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>{en ? 'Run' : 'Mulai'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3-Zone Responsive Weather Content (Symmetrically Centered Hero + 2x2 Telemetry Grid) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-5 items-center">
+                  {/* Left Zone: Weather Hero */}
+                  <div className="md:col-span-1 xl:col-span-6 flex items-center justify-center gap-4 px-2">
+                    <div className="relative flex-shrink-0">
+                      <SimBmkgWeatherIcon
+                        src={simulatedWeather.weather_icon}
+                        condition={simulatedWeather.condition}
+                        className="w-16 h-16 filter drop-shadow"
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-baseline flex-wrap gap-x-2">
+                        <span className={`text-4xl font-bold tracking-tight tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                          {simulatedWeather.temperature_c}°C
+                        </span>
+                        <span className={`text-sm font-semibold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                          {simulatedWeather.condition}
+                        </span>
+                      </div>
+                      <span className={`text-[11px] ${themeTextSub} block mt-1 truncate`}>
+                        {en ? 'at ' : 'di '}{simulatedWeather.location_name}
+                      </span>
+                      <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] ${themeTextMuted} font-mono mt-1 tabular-nums`}>
+                        <span>
+                          {en ? 'Precip: ' : 'Curah hujan: '}{simulatedWeather.precipitation_mm}
+                        </span>
+                        <span>
+                          {en ? 'Cloud: ' : 'Tutupan awan: '}{simulatedWeather.cloud_cover_percent}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Middle Zone: 2x2 Atmospheric Telemetry Grid */}
+                  <div className="md:col-span-1 xl:col-span-6 grid grid-cols-2 gap-2.5">
+                    <div className={`flex items-center gap-2.5 px-3 py-2.5 border ${isDark ? 'bg-white/[0.02] border-white/5' : 'bg-slate-50 border-slate-100'} rounded-xl`}>
+                      <div className="text-sky-500 p-1.5 bg-sky-500/10 rounded-lg shrink-0">
+                        <Droplet className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="flex flex-col text-[10px] leading-tight min-w-0">
+                        <span className={themeTextMuted}>{en ? 'Humidity' : 'Kelembapan'}</span>
+                        <span className={`font-bold mt-0.5 tabular-nums ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                          {simulatedWeather.humidity_percent}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={`flex items-center gap-2.5 px-3 py-2.5 border ${isDark ? 'bg-white/[0.02] border-white/5' : 'bg-slate-50 border-slate-100'} rounded-xl`}>
+                      <div className="text-[#3B82F6] p-1.5 bg-blue-500/10 rounded-lg shrink-0">
+                        <Wind className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="flex flex-col text-[10px] leading-tight min-w-0">
+                        <span className={themeTextMuted}>{en ? 'Wind Speed' : 'Kecepatan Angin'}</span>
+                        <span className={`font-bold mt-0.5 tabular-nums ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                          {simulatedWeather.wind_speed_kph.toLocaleString(en ? 'en-US' : 'id-ID')} {en ? 'km/h' : 'km/j'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={`flex items-center gap-2.5 px-3 py-2.5 border ${isDark ? 'bg-white/[0.02] border-white/5' : 'bg-slate-50 border-slate-100'} rounded-xl`}>
+                      <div className="text-indigo-400 p-1.5 bg-indigo-500/10 rounded-lg shrink-0">
+                        <Compass className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="flex flex-col text-[10px] leading-tight min-w-0">
+                        <span className={themeTextMuted}>{en ? 'Wind Direction' : 'Arah Angin'}</span>
+                        <span className={`font-bold mt-0.5 truncate ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                          {simulatedWeather.wind_direction}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={`flex items-center gap-2.5 px-3 py-2.5 border ${isDark ? 'bg-white/[0.02] border-white/5' : 'bg-slate-50 border-slate-100'} rounded-xl`}>
+                      <div className="text-emerald-500 p-1.5 bg-emerald-500/10 rounded-lg shrink-0">
+                        <Eye className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="flex flex-col text-[10px] leading-tight min-w-0">
+                        <span className={themeTextMuted}>{en ? 'Visibility' : 'Jarak Pandang'}</span>
+                        <span className={`font-bold mt-0.5 tabular-nums ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                          {simulatedWeather.visibility_km}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Upcoming 3-Hourly Simulated Outlook (4 Slots) */}
+                <div className={`mt-5 flex flex-col gap-2.5 p-3.5 rounded-xl border ${isDark ? 'bg-white/[0.02] border-white/5' : 'bg-slate-50/80 border-slate-200/80'}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[9.5px] font-bold uppercase tracking-[0.18em] font-mono text-amber-400/90">
+                      {en ? 'Simulated 3-Hourly Outlook (WIB)' : 'Proyeksi Cuaca Simulasi 3-Jaman (WIB)'}
+                    </span>
+                    <span className={`text-[9.5px] font-mono tabular-nums ${themeTextMuted}`}>
+                      {simulatedWeather.valid_at}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {simulatedWeather.forecast_slots.map((slot, idx) => (
+                      <div
+                        key={`${slot.date_label}-${slot.time_wib}-${idx}`}
+                        title={`${slot.date_label} ${slot.time_wib} WIB · ${slot.condition} · ${slot.wind_speed_kph} ${en ? 'km/h' : 'km/j'} (${slot.wind_direction})`}
+                        className={`flex flex-col items-center justify-between py-2.5 px-2 rounded-lg border text-center ${
+                          isDark ? 'bg-white/[0.03] border-white/5' : 'bg-white border-slate-200/70'
+                        }`}
+                      >
+                        <span className={`text-[10px] font-mono font-bold tabular-nums ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                          {slot.time_wib}
+                        </span>
+                        <SimBmkgWeatherIcon
+                          src={slot.weather_icon}
+                          condition={slot.condition}
+                          className="w-8 h-8 my-1.5"
+                        />
+                        <span className={`text-sm font-bold tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                          {slot.temperature_c}°
+                        </span>
+                        <span className={`text-[9.5px] font-mono tabular-nums ${themeTextMuted}`}>
+                          {slot.humidity_percent}%
+                        </span>
+                        {slot.precipitation_mm > 0 ? (
+                          <span className="text-[9px] font-mono font-semibold text-sky-400 tabular-nums mt-0.5">
+                            {slot.precipitation_mm.toLocaleString(en ? 'en-US' : 'id-ID')} mm
+                          </span>
+                        ) : (
+                          <span className={`text-[8.5px] truncate max-w-full mt-0.5 ${themeTextMuted}`}>
+                            {slot.condition}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Corridor Weather × Hydrology Context Strip */}
+              <div
+                className={`w-full rounded-2xl border p-4 sm:p-5 flex flex-col gap-3 ${
+                  isDark ? 'bg-[#0D0D0F] border-white/5' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`text-[10px] font-bold uppercase tracking-[0.18em] font-mono ${themeTextMuted}`}>
+                    {en ? 'Watershed Weather × Flood Propagation Context' : 'Korelasi Cuaca & Propagasi DAS Ciliwung'}
+                  </span>
+                  <span className={`text-[10px] font-mono ${themeTextMuted}`}>
+                    {simulatedWeather.nodeId} · {simulatedWeather.roleLabel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className={`rounded-xl border p-3 ${isDark ? 'bg-white/[0.02] border-white/[0.06]' : 'bg-slate-50 border-slate-200/80'}`}>
+                    <span className={`block text-[9.5px] font-mono uppercase tracking-wider ${themeTextMuted}`}>
+                      {en ? 'Selected Station TMA' : 'Elevasi Stasiun Dipilih'}
+                    </span>
+                    <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                      <strong className={`text-lg font-mono tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {currentNode && Number.isFinite(currentNode.tmaCm) ? `${currentNode.tmaCm.toFixed(1)} cm` : '— cm'}
+                      </strong>
+                      <span
+                        className={`text-[10px] font-mono font-bold ${
+                          simulatedWeather.nodeStatus === 'BANJIR_JAKARTA'
+                            ? 'text-rose-400'
+                            : simulatedWeather.nodeStatus === 'SIAGA'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {statusLabel(simulatedWeather.nodeStatus, en)}
+                      </span>
+                    </div>
+                    <span className={`block text-[10px] font-mono mt-1 ${themeTextMuted}`}>
+                      {en ? 'Alert' : 'Siaga'} {nodeThreshold.siaga} cm
+                      {nodeThreshold.bahaya ? ` · ${en ? 'Flood' : 'Banjir'} ${nodeThreshold.bahaya} cm` : ''}
+                    </span>
+                  </div>
+
+                  <div className={`rounded-xl border p-3 ${isDark ? 'bg-white/[0.02] border-white/[0.06]' : 'bg-slate-50 border-slate-200/80'}`}>
+                    <span className={`block text-[9.5px] font-mono uppercase tracking-wider ${themeTextMuted}`}>
+                      {en ? 'Headwater (UP1 Puncak)' : 'Hulu (UP1 Puncak)'}
+                    </span>
+                    <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                      <strong className={`text-lg font-mono tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {upstreamHeadwaterNode && Number.isFinite(upstreamHeadwaterNode.tmaCm)
+                          ? `${upstreamHeadwaterNode.tmaCm.toFixed(1)} cm`
+                          : '— cm'}
+                      </strong>
+                      <span
+                        className={`text-[10px] font-mono font-bold ${
+                          upstreamHeadwaterNode?.status === 'BANJIR_JAKARTA'
+                            ? 'text-rose-400'
+                            : upstreamHeadwaterNode?.status === 'SIAGA'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {upstreamHeadwaterNode ? statusLabel(upstreamHeadwaterNode.status, en) : 'STANDBY'}
+                      </span>
+                    </div>
+                    <span className={`block text-[10px] font-mono mt-1 ${themeTextMuted}`}>
+                      {en ? 'Upstream inflow driver' : 'Pemicu debit kiriman hulu'}
+                    </span>
+                  </div>
+
+                  <div className={`rounded-xl border p-3 ${isDark ? 'bg-white/[0.02] border-white/[0.06]' : 'bg-slate-50 border-slate-200/80'}`}>
+                    <span className={`block text-[9.5px] font-mono uppercase tracking-wider ${themeTextMuted}`}>
+                      {en ? 'LSTM 6h Outlook' : 'Proyeksi LSTM 6 Jam'}
+                    </span>
+                    <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                      <strong className={`text-lg font-mono tabular-nums ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {simLstmForecast ? `${simLstmForecast.prediction_6h.toFixed(1)} cm` : '-- cm'}
+                      </strong>
+                      <span
+                        className={`text-[10px] font-mono font-bold ${
+                          simLstmForecast?.status === 'Bahaya'
+                            ? 'text-rose-400'
+                            : simLstmForecast?.status === 'Siaga'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {localizedSimLstmStatus}
+                      </span>
+                    </div>
+                    <span className={`block text-[10px] font-mono mt-1 ${themeTextMuted}`}>
+                      {simLstmForecast
+                        ? `${en ? 'Confidence' : 'Keyakinan'} ${simLstmForecast.confidence_6h}%`
+                        : en
+                          ? 'Run simulation to forecast'
+                          : 'Jalankan simulasi untuk proyeksi'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
         {/* COMPACT 9-NODE WATER LEVEL SELECTOR SIDEBAR */}
@@ -1253,9 +1927,13 @@ export default function CiliwungSimulationPage({
                   ? en
                     ? 'Click a node to focus camera'
                     : 'Klik node untuk fokus peta'
-                  : en
-                    ? 'Click a node to switch forecast'
-                    : 'Klik node untuk ganti grafik'}
+                  : simTab === 'weather'
+                    ? en
+                      ? 'Click a node to switch weather'
+                      : 'Klik node untuk ganti cuaca'
+                    : en
+                      ? 'Click a node to switch forecast'
+                      : 'Klik node untuk ganti grafik'}
               </p>
             </div>
             <span className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-md ${isDark ? 'bg-white/5 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>

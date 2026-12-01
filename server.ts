@@ -619,6 +619,12 @@ function parseBmkgLocalDatetime(localDt: string, isEn: boolean): { hourWib: stri
   };
 }
 
+function normalizeBmkgIconUrl(url: string): string {
+  if (!url) return '';
+  // Official BMKG CDN's hujan sedang-am.svg contains malformed XML (concatenated SVGs); hujan sedang-pm.svg is identical and valid
+  return url.replace(/hujan(%20| )sedang-am\.svg$/i, 'hujan%20sedang-pm.svg');
+}
+
 function getBmkgIconForWmoCode(code: number, hourWib: number): string {
   const period = hourWib >= 6 && hourWib < 18 ? 'am' : 'pm';
   let slug = 'berawan';
@@ -630,7 +636,7 @@ function getBmkgIconForWmoCode(code: number, hourWib: number): string {
   else if (code === 63 || code === 81) slug = 'hujan sedang';
   else if (code === 65 || code === 82) slug = 'hujan lebat';
   else if (code >= 95) slug = 'hujan petir';
-  return `https://api-apps.bmkg.go.id/storage/icon/cuaca/${encodeURIComponent(slug)}-${period}.svg`;
+  return normalizeBmkgIconUrl(`https://api-apps.bmkg.go.id/storage/icon/cuaca/${encodeURIComponent(slug)}-${period}.svg`);
 }
 
 function getCleanConditionIdFromWmo(code: number): string {
@@ -743,7 +749,7 @@ app.get('/api/live-weather', async (req, res) => {
             : (slot.weather_desc || '—'),
           wind_speed_kph: typeof slot.ws === 'number' ? slot.ws : null,
           wind_direction: slot.wd ? (isEn ? translateWindDirectionToEn(slotWindId) : slotWindId) : '—',
-          weather_icon: slot.image || '',
+          weather_icon: normalizeBmkgIconUrl(slot.image || ''),
         };
       });
 
@@ -759,7 +765,7 @@ app.get('/api/live-weather', async (req, res) => {
         wind_direction: finalWindDir,
         visibility_km: visibilityVal,
         cloud_cover_percent: typeof currentSlot.tcc === 'number' ? currentSlot.tcc : null,
-        weather_icon: currentSlot.image || '',
+        weather_icon: normalizeBmkgIconUrl(currentSlot.image || ''),
         valid_at: slotTime.fullLabel,
         valid_hour_wib: slotTime.hourWib,
         analysis_date: currentSlot.analysis_date || null,
